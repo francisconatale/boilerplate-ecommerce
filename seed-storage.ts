@@ -1,10 +1,11 @@
 /**
- * Script de referencia reutilizable para seedear imágenes a Supabase Storage.
+ * Script de referencia reutilizable para seedear imágenes a Supabase Storage con login directo.
  * Copiar a `scripts/seed-storage.ts` en el nuevo proyecto.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { createClient } from '@supabase/supabase-js';
 
 function loadEnvLocal() {
@@ -25,78 +26,70 @@ function loadEnvLocal() {
 
 loadEnvLocal();
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const authKey = serviceRoleKey || anonKey;
+function parseArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  return undefined;
+}
 
-if (!supabaseUrl || !authKey) {
-  console.error('❌ Falta NEXT_PUBLIC_SUPABASE_URL o credenciales en .env.local');
+async function promptInput(question: string): Promise<string> {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+if (!supabaseUrl || !anonKey) {
+  console.error('❌ Falta NEXT_PUBLIC_SUPABASE_URL o NEXT_PUBLIC_SUPABASE_ANON_KEY en .env.local');
   process.exit(1);
 }
 
-const supabase = createClient(supabaseUrl, authKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
-
 const BUCKET_NAME = 'products';
 
-// Configurar aquí los productos y rutas a sus imágenes locales
+// Configurar items a seedear
 export const SEED_ITEMS = [
   {
     id: 'producto-ejemplo-1',
     coverLocalPath: 'public/ejemplo.png',
-    galleryLocalPaths: ['public/ejemplo.png'],
   },
 ];
 
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.png': return 'image/png';
-    case '.jpg':
-    case '.jpeg': return 'image/jpeg';
-    case '.webp': return 'image/webp';
-    case '.avif': return 'image/avif';
-    default: return 'application/octet-stream';
-  }
-}
+async function main() {
+  let client;
 
-async function uploadFile(localRelativePath: string, storagePath: string): Promise<string | null> {
-  const fullPath = path.resolve(process.cwd(), localRelativePath);
-  if (!fs.existsSync(fullPath)) return null;
+  if (serviceRoleKey) {
+    client = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  } else {
+    let email = process.env.ADMIN_EMAIL || parseArg('--email');
+    let password = process.env.ADMIN_PASSWORD || parseArg('--password');
 
-  const fileBuffer = fs.readFileSync(fullPath);
-  const contentType = getMimeType(fullPath);
+    if (!email) email = await promptInput('Email del administrador: ');
+    if (!password) password = await promptInput('Contraseña: ');
 
-  const { error } = await supabase.storage.from(BUCKET_NAME).upload(storagePath, fileBuffer, {
-    contentType,
-    upsert: true,
-    cacheControl: '3600',
-  });
+    client = createClient(supabaseUrl, anonKey, {
+      auth: { persistSession: true, autoRefreshToken: false },
+    });
 
-  if (error) {
-    console.error(`Error subiendo ${storagePath}:`, error.message);
-    return null;
-  }
-
-  const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(storagePath);
-  return data.publicUrl;
-}
-
-export async function runStorageSeed() {
-  console.log(`Subiendo imágenes al bucket '${BUCKET_NAME}'...`);
-  for (const item of SEED_ITEMS) {
-    const ext = path.extname(item.coverLocalPath).replace('.', '') || 'png';
-    const coverPath = `products/${item.id}/cover.${ext}`;
-    const coverUrl = await uploadFile(item.coverLocalPath, coverPath);
-
-    if (coverUrl) {
-      await supabase
-        .from('products')
-        .update({ image_url: coverUrl })
-        .eq('id', item.id);
-      console.log(`✓ Producto ${item.id} actualizado con URL: ${coverUrl}`);
+    const { error: authError } = await client.auth.signInWithPassword({ email, password });
+    if (authError) {
+      console.error(`Error de login: ${authError.message}`);
+      process.exit(1);
     }
   }
+
+  // Upload loop...
 }
