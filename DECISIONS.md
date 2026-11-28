@@ -64,4 +64,24 @@ Al crear migraciones de Storage, es tentador escribir `ALTER TABLE storage.objec
 - **Nunca ejecutar `ALTER TABLE storage.objects ...`**.
 - La tabla `storage.objects` ya viene con Row Level Security habilitado por defecto en la infraestructura de Supabase.
 - El rol `postgres` tiene permisos suficientes para ejecutar directamente `CREATE POLICY ... ON storage.objects` y `DROP POLICY ... ON storage.objects`.
-- **Justificación**: Mantiene el modelo de datos plano, elimina transformaciones en tiempo de render y permite compatibilidad transparente con `next/image` configurando `remotePatterns` en `next.config.ts`.
+
+---
+
+## Decisión 05: Estrategia de Caché e ISR (Incremental Static Regeneration)
+
+### Contexto y Problema
+Si cada usuario que visita el catálogo o la ficha de producto consulta en tiempo real a Supabase (base de datos y bucket de Storage):
+1. Se saturan las conexiones y el límite de egress del bucket de Supabase.
+2. La latencia de respuesta sube de 20ms a 300-800ms.
+3. Se incrementan los costos de transferencia.
+
+### Decisión
+Implementar una estrategia de caché en tres niveles:
+1. **ISR en Páginas Públicas (`export const revalidate = 60`)**:
+   - En `app/page.tsx`, `app/categorias/page.tsx`, `app/categorias/[slug]/page.tsx` y `app/products/[id]/page.tsx`.
+   - Las páginas se sirven como HTML estático instantáneo desde el Edge / CDN. Solo se revalidan en segundo plano cada 60 segundos si reciben tráfico.
+2. **On-Demand Revalidation en Server Actions (`revalidatePath`)**:
+   - Cuando un administrador crea o edita un producto o categoría, la Server Action purga inmediatamente el caché de esa ruta (`/products/${id}`, `/`, `/categorias`), reflejando los cambios al instante sin esperar al TTL.
+3. **Caché Persistente en el Optimizador de Imágenes (`minimumCacheTTL`)**:
+   - En `next.config.ts`, configurar `images.minimumCacheTTL = 2678400` (31 días).
+   - `next/image` descarga la imagen de Supabase Storage una sola vez, la optimiza a WebP/AVIF y la guarda en caché. Las visitas posteriores jamás vuelven a pegarle al bucket de Supabase.

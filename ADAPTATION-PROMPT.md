@@ -28,12 +28,13 @@ Actúa como Arquitecto Senior Fullstack y adapta la arquitectura de catálogo de
      - `SELECT` público para `anon` y `authenticated`.
      - Mutaciones (`ALL`) restringidas estrictamente a `TO authenticated USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin') WITH CHECK (...)`.
 
-3. **Storage (Variante A)**:
+3. **Storage y Optimización de Caché (Variante A)**:
    - Bucket público dedicado para imágenes (`products` o el nombre del proyecto).
-   - RLS en `storage.objects` permitiendo `SELECT` público y mutaciones (INSERT, UPDATE, DELETE) solo a administradores.
+   - RLS en `storage.objects` permitiendo `SELECT` público y mutaciones (INSERT, UPDATE, DELETE) solo a administradores (sin intentar hacer `ALTER TABLE storage.objects`).
    - Recordar que `upsert` requiere `INSERT + SELECT + UPDATE`.
    - Guardar la URL pública directa del CDN en las columnas `image_url` y `gallery_images: text[]`.
-   - Configurar `remotePatterns` en `next.config.ts` para permitir `*.supabase.co`.
+   - Configurar `remotePatterns` en `next.config.ts` para permitir `*.supabase.co` y `minimumCacheTTL: 2678400` (31 días) para proteger los buckets de egress excesivo y peticiones repetidas.
+   - Script de seedeo de imágenes vía API (`scripts/seed-storage.ts`) para evitar el error de insertar binarios vacíos en `seed.sql`.
 
 ### Lo que necesito que generes en este paso:
 1. El archivo SQL consolidado de migraciones (tablas, RLS, storage bucket, triggers y query de asignación de admin).

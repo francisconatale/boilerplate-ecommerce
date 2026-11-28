@@ -67,6 +67,7 @@ export async function deleteProductImage(path: string): Promise<{ error: string 
  * export default {
  *   images: {
  *     formats: ['image/avif', 'image/webp'],
+ *     minimumCacheTTL: 2678400, // 31 días de caché: evita requests repetidos al bucket de Supabase
  *     remotePatterns: [
  *       {
  *         protocol: 'https',
